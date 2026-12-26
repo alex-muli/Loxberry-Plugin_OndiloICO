@@ -22,6 +22,20 @@ from lxml import html
 import os.path
 
 
+def to_datetime(value):
+    # Ondilo sends the time (UTC) as 2026-12-25T18:35:05+0000 or as 2025-04-27T14:53:04.000000Z
+    return datetime.strptime(value[:19], '%Y-%m-%dT%H:%M:%S') + timedelta(hours=2)
+
+
+def send_to_miniserver(url):
+    # False if the virtual input does not exist or the miniserver does not accept requests
+    try:
+        return requests.post(url, timeout=10).status_code == 200
+    except requests.exceptions.RequestException as e:
+        logging.warning("Miniserver did not answer: {0}".format(type(e).__name__))
+        return False
+
+
 def main(args):
 
     # ---------------------------------------------
@@ -183,7 +197,7 @@ def main(args):
     ### Display Pool Id and Refresh_Token###
     # ---------------------------------------------------------------------------------------
 
-        pool_id = OndiloAPI().get_infos(access_token)[0]['id']
+        pool_id = infos[0]['id']
         print('\n')
         print('--------------------------------------------------------')
         print('Pool ID :',pool_id)
@@ -200,27 +214,28 @@ def main(args):
         #print("units:",units)
         #print('------------------------------------')
 
-        #units_conductivity = OndiloAPI().get_units(access_token)['conductivity']
-        #units_hardness = OndiloAPI().get_units(access_token)['hardness']
-        units_orp = OndiloAPI().get_units(access_token)['orp']
-        units_pressure = OndiloAPI().get_units(access_token)['pressure']
-        units_salt = OndiloAPI().get_units(access_token)['salt']
-        units_speed = OndiloAPI().get_units(access_token)['speed']
-        units_temperature = OndiloAPI().get_units(access_token)['temperature']
-        units_volume = OndiloAPI().get_units(access_token)['volume']
-        units_tds = OndiloAPI().get_units(access_token)['tds']
+        #units_conductivity = units.get('conductivity', '')
+        #units_hardness = units.get('hardness', '')
+        units_orp = units.get('orp', '')
+        units_pressure = units.get('pressure', '')
+        units_salt = units.get('salt', '')
+        units_speed = units.get('speed', '')
+        units_temperature = units.get('temperature', '')
+        units_volume = units.get('volume', '')
+        units_tds = units.get('tds', '')
         #print("Units:",units_temperature)
 
-        conf_temp_low = OndiloAPI().get_configuration(pool_id, access_token)['temperature_low']
-        conf_temp_high = OndiloAPI().get_configuration(pool_id, access_token)['temperature_high']
-        conf_ph_low = OndiloAPI().get_configuration(pool_id, access_token)['ph_low']
-        conf_ph_high = OndiloAPI().get_configuration(pool_id, access_token)['ph_high']
-        conf_orp_low = OndiloAPI().get_configuration(pool_id, access_token)['orp_low']
-        conf_orp_high = OndiloAPI().get_configuration(pool_id, access_token)['orp_high']
-        conf_salt_low = OndiloAPI().get_configuration(pool_id, access_token)['salt_low']
-        conf_salt_high = OndiloAPI().get_configuration(pool_id, access_token)['salt_high']
-        conf_tds_low = OndiloAPI().get_configuration(pool_id, access_token)['tds_low']
-        conf_tds_high = OndiloAPI().get_configuration(pool_id, access_token)['tds_high']
+        configuration = OndiloAPI().get_configuration(pool_id, access_token)
+        conf_temp_low = configuration['temperature_low']
+        conf_temp_high = configuration['temperature_high']
+        conf_ph_low = configuration['ph_low']
+        conf_ph_high = configuration['ph_high']
+        conf_orp_low = configuration['orp_low']
+        conf_orp_high = configuration['orp_high']
+        conf_salt_low = configuration['salt_low']
+        conf_salt_high = configuration['salt_high']
+        conf_tds_low = configuration['tds_low']
+        conf_tds_high = configuration['tds_high']
 
 
         #print("configuration:",conf_temp_low)
@@ -229,7 +244,13 @@ def main(args):
     ### Get and print last measures ###
     # ---------------------------------------------------------------------------------------
         data = OndiloAPI().get_values(pool_id, access_token)
-        date_time_obj = datetime.strptime(data[0]['value_time'], '%Y-%m-%dT%H:%M:%S+0000') + timedelta(hours=2)
+        # Values by type: the list is empty or incomplete if the ICO did not measure (e.g. in winter)
+        values = {i['data_type']: i['value'] for i in data}
+        if data:
+            date_time_obj = to_datetime(data[0]['value_time'])
+        else:
+            date_time_obj = None
+            logging.warning("Ondilo has no current measures for this pool - no values sent to the miniserver")
 
         print('------------------------------------')
         print('LAST MEASURES :',date_time_obj)
@@ -246,16 +267,19 @@ def main(args):
         recommendations = OndiloAPI().get_recommendations(pool_id, access_token)
         n = int(0)
         print('------------------------------------')
-        h = requests.post(str(MSFulluri) + '/dev/sps/io/ICO1/...')
-        h = requests.post(str(MSFulluri) + '/dev/sps/io/ICO2/...')
-        h = requests.post(str(MSFulluri) + '/dev/sps/io/ICO3/...')
-        h = requests.post(str(MSFulluri) + '/dev/sps/io/ICO4/...')
+        # Stop at the first missing input: the firewall of the miniserver blocks the LoxBerry
+        # after several requests to unknown inputs
+        last_input = len(recommendations)
+        for number in range(1, 5):
+            if not send_to_miniserver(str(MSFulluri) + '/dev/sps/io/ICO' + str(number) + '/...'):
+                last_input = number - 1
+                break
         print('ICO1-4 gelöscht')
         
         for i in recommendations:
             n = n + 1
-            created_time_obj = datetime.strptime(i['created_at'], '%Y-%m-%dT%H:%M:%S+0000') + timedelta(hours=2)
-            updated_time_obj = datetime.strptime(i['updated_at'], '%Y-%m-%dT%H:%M:%S+0000') + timedelta(hours=2)
+            created_time_obj = to_datetime(i['created_at'])
+            updated_time_obj = to_datetime(i['updated_at'])
             print('------------------------------------')
             print(n)
             print('------------------------------------')
@@ -268,13 +292,11 @@ def main(args):
             print('------------------------------------')
             #print(" ",packet)
             #sock.sendto(bytes(packet, 'utf-8'), (miniserverIP, virtualUDPPort))
-            h = requests.post(str(MSFulluri) + '/dev/sps/io/ICO' + str(n) + '/' + str(http_packet))
-
-            #if h.status_code != 200:
-                #auth_error = 1
-                #print('Authentication error')
-                #exit()
+            if n <= last_input and not send_to_miniserver(str(MSFulluri) + '/dev/sps/io/ICO' + str(n) + '/' + str(http_packet)):
+                last_input = n - 1
             print('------------------------------------')
+        if last_input < len(recommendations):
+            logging.info("Sent {0} of {1} recommendations, input ICO{2} not available".format(last_input, len(recommendations), last_input + 1))
         
         
     # ---------------------------------------------------------------------------------------
@@ -283,36 +305,43 @@ def main(args):
         print(" ")
         print("Send follow UDP-Messages to Miniserver: ",miniserverIP," on  UDP-Port: ",virtualUDPPort)
         print(" ")
-        temp = OndiloAPI().get_values(pool_id, access_token)[0]['value']
-        packet_temp = "{0}.{1}_min{2}_={3}_max{4}-{5}".format("Ondilo_ICO_Temperatur",date_time_obj, conf_temp_low, temp, conf_temp_high, units_temperature)
-        print(packet_temp)
-        sock.sendto(bytes(packet_temp, 'utf-8'), (miniserverIP, virtualUDPPort))
-        
-        orp = OndiloAPI().get_values(pool_id, access_token)[1]['value']
-        packet_orp = "{0}.{1}_min{2}_={3}_max{4}-{5}".format("Ondilo_ICO_ORP",date_time_obj, conf_orp_low, orp ,conf_orp_high, units_orp)
-        print(packet_orp)
-        sock.sendto(bytes(packet_orp, 'utf-8'), (miniserverIP, virtualUDPPort))
-        
-        ph = OndiloAPI().get_values(pool_id, access_token)[2]['value']
-        packet_ph = "{0}.{1}_min{2}_={3}_max{4}".format("Ondilo_ICO_PH",date_time_obj, conf_ph_low, ph ,conf_ph_high)
-        print(packet_ph)
-        sock.sendto(bytes(packet_ph, 'utf-8'), (miniserverIP, virtualUDPPort))
-        
-        tds = OndiloAPI().get_values(pool_id, access_token)[3]['value']
-        packet_tds = "{0}.{1}_min{2}_={3}_max{4}-{5}".format("Ondilo_ICO_TDS",date_time_obj, conf_tds_low, tds ,conf_tds_high, units_tds)
-        print(packet_tds)
-        sock.sendto(bytes(packet_tds, 'utf-8'), (miniserverIP, virtualUDPPort))
-        
-        battery = OndiloAPI().get_values(pool_id, access_token)[4]['value']
-        packet_battery = "{0}.{1}_{2}%".format("Ondilo_ICO_Battery",date_time_obj, battery)
-        print(packet_battery)
-        sock.sendto(bytes(packet_battery, 'utf-8'), (miniserverIP, virtualUDPPort))
-        
-        rssi = OndiloAPI().get_values(pool_id, access_token)[5]['value']
-        packet_rssi= "{0}.{1}_{2}%".format("Ondilo_ICO_Rssi",date_time_obj, rssi)
-        print(packet_rssi)
-        sock.sendto(bytes(packet_rssi, 'utf-8'), (miniserverIP, virtualUDPPort))
-           
+        if 'temperature' in values:
+            temp = values['temperature']
+            packet_temp = "{0}.{1}_min{2}_={3}_max{4}-{5}".format("Ondilo_ICO_Temperatur",date_time_obj, conf_temp_low, temp, conf_temp_high, units_temperature)
+            print(packet_temp)
+            sock.sendto(bytes(packet_temp, 'utf-8'), (miniserverIP, virtualUDPPort))
+
+        if 'orp' in values:
+            orp = values['orp']
+            packet_orp = "{0}.{1}_min{2}_={3}_max{4}-{5}".format("Ondilo_ICO_ORP",date_time_obj, conf_orp_low, orp ,conf_orp_high, units_orp)
+            print(packet_orp)
+            sock.sendto(bytes(packet_orp, 'utf-8'), (miniserverIP, virtualUDPPort))
+
+        if 'ph' in values:
+            ph = values['ph']
+            packet_ph = "{0}.{1}_min{2}_={3}_max{4}".format("Ondilo_ICO_PH",date_time_obj, conf_ph_low, ph ,conf_ph_high)
+            print(packet_ph)
+            sock.sendto(bytes(packet_ph, 'utf-8'), (miniserverIP, virtualUDPPort))
+
+        # Salt pools have the type salt instead of tds, the message keeps its name
+        tds = values.get('tds', values.get('salt'))
+        if tds is not None:
+            packet_tds = "{0}.{1}_min{2}_={3}_max{4}-{5}".format("Ondilo_ICO_TDS",date_time_obj, conf_tds_low, tds ,conf_tds_high, units_tds)
+            print(packet_tds)
+            sock.sendto(bytes(packet_tds, 'utf-8'), (miniserverIP, virtualUDPPort))
+
+        if 'battery' in values:
+            battery = values['battery']
+            packet_battery = "{0}.{1}_{2}%".format("Ondilo_ICO_Battery",date_time_obj, battery)
+            print(packet_battery)
+            sock.sendto(bytes(packet_battery, 'utf-8'), (miniserverIP, virtualUDPPort))
+
+        if 'rssi' in values:
+            rssi = values['rssi']
+            packet_rssi= "{0}.{1}_{2}%".format("Ondilo_ICO_Rssi",date_time_obj, rssi)
+            print(packet_rssi)
+            sock.sendto(bytes(packet_rssi, 'utf-8'), (miniserverIP, virtualUDPPort))
+
         sys.exit(0)
 
 
