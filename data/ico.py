@@ -22,6 +22,11 @@ from lxml import html
 import os.path
 
 
+def to_datetime(value):
+    # Ondilo sends the time (UTC) as 2026-12-25T18:35:05+0000 or as 2025-04-27T14:53:04.000000Z
+    return datetime.strptime(value[:19], '%Y-%m-%dT%H:%M:%S') + timedelta(hours=2)
+
+
 def main(args):
 
     # ---------------------------------------------
@@ -233,7 +238,7 @@ def main(args):
         # Values by type: the list is empty or incomplete if the ICO did not measure (e.g. in winter)
         values = {i['data_type']: i['value'] for i in data}
         if data:
-            date_time_obj = datetime.strptime(data[0]['value_time'], '%Y-%m-%dT%H:%M:%S+0000') + timedelta(hours=2)
+            date_time_obj = to_datetime(data[0]['value_time'])
         else:
             date_time_obj = None
             logging.warning("Ondilo has no current measures for this pool - no values sent to the miniserver")
@@ -261,8 +266,8 @@ def main(args):
         
         for i in recommendations:
             n = n + 1
-            created_time_obj = datetime.strptime(i['created_at'], '%Y-%m-%dT%H:%M:%S+0000') + timedelta(hours=2)
-            updated_time_obj = datetime.strptime(i['updated_at'], '%Y-%m-%dT%H:%M:%S+0000') + timedelta(hours=2)
+            created_time_obj = to_datetime(i['created_at'])
+            updated_time_obj = to_datetime(i['updated_at'])
             print('------------------------------------')
             print(n)
             print('------------------------------------')
