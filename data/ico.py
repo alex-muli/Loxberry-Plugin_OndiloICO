@@ -27,6 +27,15 @@ def to_datetime(value):
     return datetime.strptime(value[:19], '%Y-%m-%dT%H:%M:%S') + timedelta(hours=2)
 
 
+def send_to_miniserver(url):
+    # False if the virtual input does not exist or the miniserver does not accept requests
+    try:
+        return requests.post(url, timeout=10).status_code == 200
+    except requests.exceptions.RequestException as e:
+        logging.warning("Miniserver did not answer: {0}".format(type(e).__name__))
+        return False
+
+
 def main(args):
 
     # ---------------------------------------------
@@ -258,10 +267,13 @@ def main(args):
         recommendations = OndiloAPI().get_recommendations(pool_id, access_token)
         n = int(0)
         print('------------------------------------')
-        h = requests.post(str(MSFulluri) + '/dev/sps/io/ICO1/...')
-        h = requests.post(str(MSFulluri) + '/dev/sps/io/ICO2/...')
-        h = requests.post(str(MSFulluri) + '/dev/sps/io/ICO3/...')
-        h = requests.post(str(MSFulluri) + '/dev/sps/io/ICO4/...')
+        # Stop at the first missing input: the firewall of the miniserver blocks the LoxBerry
+        # after several requests to unknown inputs
+        last_input = len(recommendations)
+        for number in range(1, 5):
+            if not send_to_miniserver(str(MSFulluri) + '/dev/sps/io/ICO' + str(number) + '/...'):
+                last_input = number - 1
+                break
         print('ICO1-4 gelöscht')
         
         for i in recommendations:
@@ -280,13 +292,11 @@ def main(args):
             print('------------------------------------')
             #print(" ",packet)
             #sock.sendto(bytes(packet, 'utf-8'), (miniserverIP, virtualUDPPort))
-            h = requests.post(str(MSFulluri) + '/dev/sps/io/ICO' + str(n) + '/' + str(http_packet))
-
-            #if h.status_code != 200:
-                #auth_error = 1
-                #print('Authentication error')
-                #exit()
+            if n <= last_input and not send_to_miniserver(str(MSFulluri) + '/dev/sps/io/ICO' + str(n) + '/' + str(http_packet)):
+                last_input = n - 1
             print('------------------------------------')
+        if last_input < len(recommendations):
+            logging.info("Sent {0} of {1} recommendations, input ICO{2} not available".format(last_input, len(recommendations), last_input + 1))
         
         
     # ---------------------------------------------------------------------------------------
